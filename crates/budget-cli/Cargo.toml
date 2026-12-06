@@ -1,0 +1,19 @@
+[package]
+name = "budget-analysis"
+description = "Budget Analysis: import your bank statements, categorise spending, get personalised advice. CLI + MCP server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "budget"
+path = "src/main.rs"
+
+[dependencies]
+budget-core = { path = "../budget-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
