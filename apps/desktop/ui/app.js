@@ -44,7 +44,7 @@ function catOptions(selected, { empty = "— Choisir —" } = {}) {
   let html = `<option value="">${empty}</option>`;
   for (const [b, name] of Object.entries(groups)) {
     html += `<optgroup label="${name}">`;
-    for (const c of state.categories.filter((c) => c.bucket === b))
+    for (const c of state.categories.filter((c) => c.bucket === b && (!c.hidden || c.id === selected)))
       html += `<option value="${c.id}" ${c.id === selected ? "selected" : ""}>${esc(shortLabel(c.id))}</option>`;
     html += `</optgroup>`;
   }
@@ -434,7 +434,10 @@ views.household = async () => {
 
 views.settings = async () => {
   setActions("");
-  const [v, llm, rules] = await Promise.all([call("vault_status"), call("llm_status"), call("rules")]);
+  await loadCategories();
+  const [v, llm, rules, usage] = await Promise.all([call("vault_status"), call("llm_status"), call("rules"), call("categories_usage")]);
+  const BUCKETS = [["needs", "Essentiel"], ["wants", "Confort"], ["savings", "Épargne"], ["income", "Revenus"], ["internal", "Interne (exclu)"]];
+  const bucketSel = (cur, attr = 'class="cat-bucket"') => `<select ${attr}>${BUCKETS.map(([k, l]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const names = { gemini: ["Google Gemini", "variable GEMINI_API_KEY"], openrouter: ["OpenRouter", "variable OPENROUTER_API_KEY"], claude: ["Claude Code", "CLI « claude » installée"], codex: ["Codex", "CLI « codex » installée"] };
   $("#view").innerHTML = `
     <div class="stack">
@@ -457,12 +460,67 @@ views.settings = async () => {
         <div class="row" style="margin-top:10px"><input type="text" id="llm-model" placeholder="Modèle (optionnel, ex. gemini-2.5-pro)" value="${esc(llm.model || "")}" style="width:320px"/><button class="btn primary" id="llm-save">Enregistrer</button></div>
         <p class="faint">Ce qui est envoyé : nom du marchand, montants moyens, nombre d'opérations ; pour l'analyse, uniquement des totaux et le profil du foyer. Jamais de numéro de compte ni de libellé complet. Les clés API restent sur cet ordinateur.</p>
       </div>
+      <div class="card"><h2>Catégories <span class="sub">partagées avec les autres appareils du dossier de données</span></h2>
+        <p class="muted" style="margin-top:0">Le type décide où la catégorie compte dans l'analyse du train de vie : essentiel, confort, épargne, revenus, ou interne (ignorée, pour les virements entre vos comptes).</p>
+        <table class="cats"><thead><tr><th>Nom</th><th>Type</th><th class="num">Opérations</th><th></th></tr></thead><tbody>
+          ${state.categories.map((c) => `<tr data-id="${c.id}" class="${c.hidden ? "faint" : ""}">
+            <td><div class="row" style="flex-wrap:nowrap"><input type="text" class="cat-label" value="${esc(c.label)}"/>${c.builtin ? "" : `<span class="chip ai">perso</span>`}${c.hidden ? `<span class="chip">masquée</span>` : ""}</div></td>
+            <td>${bucketSel(c.bucket)}</td>
+            <td class="num faint">${usage[c.id] || 0}</td>
+            <td class="num cat-act">${c.builtin
+              ? `<button class="btn small ghost cat-hide">${c.hidden ? "Afficher" : "Masquer"}</button>`
+              : `<button class="btn small ghost cat-del">Supprimer…</button>`}</td>
+          </tr>`).join("")}
+        </tbody></table>
+        <form class="row" id="cat-add" style="margin-top:12px">
+          <input type="text" name="label" placeholder="Nouvelle catégorie, ex. Animaux" style="width:280px" required/>
+          ${bucketSel("wants", 'name="bucket"')}
+          <button class="btn primary" type="submit">Ajouter</button>
+        </form>
+      </div>
       <div class="card"><h2>Règles de classement <span class="sub">${rules.length} règle(s) apprises</span></h2>
         ${rules.length ? `<table><thead><tr><th>Le libellé contient</th><th>Montant</th><th>Catégorie</th><th>S'applique aux</th><th></th></tr></thead><tbody>
           ${rules.map((r) => `<tr><td>${esc(r.pattern)}</td><td class="${r.amount ? "" : "faint"}">${r.amount ? eur(r.amount) : "tous"}</td><td>${esc(shortLabel(r.category))}</td><td class="faint">${{ "-1": "dépenses", "1": "revenus", "0": "tout" }[r.sign]}</td><td class="num"><button class="btn small ghost del" data-p="${esc(r.pattern)}" data-s="${r.sign}" data-a="${r.amount}">Supprimer…</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Les règles se créent quand vous classez un marchand dans « À classer » ou avec « Toujours » dans Opérations.</p>`}
       </div>
     </div>`;
+  const catChanged = async (msg) => { await loadCategories(); toast(msg); };
+  $$("table.cats tr[data-id]").forEach((tr) => {
+    const id = tr.dataset.id, c = state.catById[id];
+    const label = $(".cat-label", tr);
+    label.addEventListener("blur", async () => {
+      const v = label.value.trim();
+      if (v && v !== c.label) { await call("category_update", { id, label: v }); catChanged("Catégorie renommée"); }
+    });
+    label.addEventListener("keydown", (e) => { if (e.key === "Enter") label.blur(); });
+    $(".cat-bucket", tr).addEventListener("change", async (e) => { await call("category_update", { id, bucket: e.target.value }); catChanged("Type modifié : l'analyse en tient compte"); });
+    const hideBtn = $(".cat-hide", tr);
+    if (hideBtn) hideBtn.addEventListener("click", async () => { await call("category_update", { id, hidden: !c.hidden }); await loadCategories(); render(true); });
+    const delBtn = $(".cat-del", tr);
+    if (delBtn) delBtn.addEventListener("click", () => {
+      const cell = $(".cat-act", tr);
+      cell.innerHTML = `<div class="row" style="justify-content:flex-end"><span class="faint">Déplacer ses opérations vers</span><select class="cat-target">${catOptions("", { empty: "— Choisir —" })}</select><button class="btn small primary cat-ok">Supprimer</button><button class="btn small ghost cat-cancel">Annuler</button></div>`;
+      const self = $(`.cat-target option[value="${id}"]`, cell);
+      if (self) self.disabled = true;
+      $(".cat-cancel", cell).addEventListener("click", () => render(true));
+      $(".cat-ok", cell).addEventListener("click", async () => {
+        const target = $(".cat-target", cell).value;
+        if (!target) return toast("Choisissez où déplacer ses opérations.", true);
+        const n = await call("category_delete", { id, target });
+        await loadCategories();
+        toast(`Catégorie supprimée · ${n} opération(s) déplacée(s) vers « ${shortLabel(target)} »`);
+        render(true);
+      });
+    });
+  });
+  $("#cat-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await call("category_add", { label: String(f.get("label")).trim(), bucket: f.get("bucket") });
+    await loadCategories();
+    toast("Catégorie ajoutée");
+    render(true);
+  });
   $("#vault-pick").addEventListener("click", async () => {
     const dir = await T.dialog.open({ directory: true, title: "Dossier de données partagé" });
     if (!dir) return;
@@ -553,9 +611,13 @@ async function updateSync() {
   if (v) $("#sync-status").innerHTML = `${v.devices.length > 1 ? `Partagé · ${v.devices.length} appareils` : "Données locales"}<br/>${esc(v.vault.replace(/^\/Users\/[^/]+/, "~"))}`;
 }
 
-async function init() {
+async function loadCategories() {
   state.categories = await invoke("categories_list");
   state.catById = Object.fromEntries(state.categories.map((c) => [c.id, c]));
+}
+
+async function init() {
+  await loadCategories();
   window.addEventListener("hashchange", () => render());
   $("#btn-import").addEventListener("click", pickAndImport);
   const dz = $("#dropzone");
@@ -569,7 +631,7 @@ async function init() {
   // Pick up changes made on other computers through the shared folder.
   setInterval(async () => {
     const changed = await invoke("sync").catch(() => false);
-    if (changed) { toast("Mis à jour depuis un autre appareil"); render(true); refreshBadge(); updateSync(); }
+    if (changed) { await loadCategories(); toast("Mis à jour depuis un autre appareil"); render(true); refreshBadge(); updateSync(); }
   }, 15000);
   updateSync();
   render();

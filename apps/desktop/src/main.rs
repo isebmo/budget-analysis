@@ -70,8 +70,43 @@ fn dashboard(app: State<App>, months: Option<u32>) -> R<Value> {
 }
 
 #[tauri::command]
-fn categories_list() -> Value {
-    serde_json::to_value(categories::CATEGORIES).unwrap_or_default()
+fn categories_list(app: State<App>) -> Value {
+    let _book = lock(&app); // the registry follows the open book
+    serde_json::to_value(categories::all()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn categories_usage(app: State<App>) -> R<HashMap<String, usize>> {
+    let mut usage = HashMap::new();
+    for t in lock(&app).store().all().map_err(err)? {
+        if let Some(c) = t.category {
+            *usage.entry(c).or_insert(0) += 1;
+        }
+    }
+    Ok(usage)
+}
+
+#[tauri::command]
+fn category_add(app: State<App>, label: String, bucket: categories::Bucket) -> R<String> {
+    lock(&app).add_category(&label, bucket).map_err(err)
+}
+
+#[tauri::command]
+fn category_update(
+    app: State<App>,
+    id: String,
+    label: Option<String>,
+    bucket: Option<categories::Bucket>,
+    hidden: Option<bool>,
+) -> R<()> {
+    lock(&app)
+        .update_category(&id, label.as_deref(), bucket, hidden)
+        .map_err(err)
+}
+
+#[tauri::command]
+fn category_delete(app: State<App>, id: String, target: String) -> R<usize> {
+    lock(&app).delete_category(&id, &target).map_err(err)
 }
 
 // ---- transactions ------------------------------------------------------------
@@ -427,6 +462,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dashboard,
             categories_list,
+            categories_usage,
+            category_add,
+            category_update,
+            category_delete,
             transactions,
             set_category,
             set_note,

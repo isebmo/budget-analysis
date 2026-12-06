@@ -154,7 +154,7 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
         .into_iter()
         .map(|(id, (total, count))| {
             let (label, bucket) = match categories::get(&id) {
-                Some(c) => (c.label.to_string(), c.bucket),
+                Some(c) => (c.label, c.bucket),
                 None => ("Non classé".to_string(), Bucket::Wants),
             };
             CategoryFigures {

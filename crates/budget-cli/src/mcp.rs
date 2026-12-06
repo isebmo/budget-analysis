@@ -195,7 +195,7 @@ fn call(book: &mut Book, name: &str, args: &Value) -> Result<Value> {
                 }))
                 .collect::<Vec<_>>())
         }
-        "list_categories" => serde_json::to_value(categories::CATEGORIES)?,
+        "list_categories" => serde_json::to_value(categories::visible())?,
         "unclassified_merchants" => {
             let txs = book.store().list(&Filter {
                 unclassified_only: true,

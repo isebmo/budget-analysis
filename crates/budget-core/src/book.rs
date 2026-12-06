@@ -10,6 +10,7 @@
 //! file changed. Secrets (API keys) and per-machine preferences stay in the local
 //! config, never in the vault.
 
+use crate::categories::{self, Bucket, CategorySettings, CustomCategory};
 use crate::import::stable_hash;
 use crate::model::{Source, Transaction};
 use crate::store::{data_dir, Store};
@@ -152,6 +153,7 @@ impl Book {
         let store = Store::open(cache)?;
         let mut book = Book { config, store };
         book.refresh()?;
+        book.load_categories();
         Ok(book)
     }
 
@@ -228,6 +230,7 @@ impl Book {
         self.store.commit()?;
         stats.events = entries.len();
         self.store.meta_set("signature", &self.signature()?)?;
+        self.load_categories();
         Ok(stats)
     }
 
@@ -283,6 +286,9 @@ impl Book {
         f.sync_data().ok();
         self.apply_local(&env.ev)?;
         self.store.meta_set("signature", &self.signature()?)?;
+        if matches!(&env.ev, Event::Setting { key, .. } if key == categories::SETTING_KEY) {
+            self.load_categories();
+        }
         Ok(())
     }
 
@@ -350,6 +356,117 @@ impl Book {
             key: key.to_string(),
             value: serde_json::to_value(value)?,
         })
+    }
+
+    /// Push the household's category settings into the registry.
+    fn load_categories(&self) {
+        let settings = self
+            .store
+            .get_setting::<CategorySettings>(categories::SETTING_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        categories::configure(settings);
+    }
+
+    /// Add a household category. Returns its id.
+    pub fn add_category(&mut self, label: &str, bucket: Bucket) -> Result<String> {
+        let label = label.trim();
+        anyhow::ensure!(!label.is_empty(), "nom de catégorie vide");
+        let mut s = categories::settings();
+        let id = categories::new_id(label);
+        s.custom.push(CustomCategory {
+            id: id.clone(),
+            label: label.to_string(),
+            bucket,
+        });
+        self.set_setting(categories::SETTING_KEY, &s)?;
+        Ok(id)
+    }
+
+    /// Rename, move to another bucket, hide or show a category.
+    pub fn update_category(
+        &mut self,
+        id: &str,
+        label: Option<&str>,
+        bucket: Option<Bucket>,
+        hidden: Option<bool>,
+    ) -> Result<()> {
+        let mut s = categories::settings();
+        let label = label.map(str::trim).filter(|l| !l.is_empty());
+        if let Some(c) = s.custom.iter_mut().find(|c| c.id == id) {
+            if let Some(l) = label {
+                c.label = l.to_string();
+            }
+            if let Some(b) = bucket {
+                c.bucket = b;
+            }
+        } else if let Some(b) = categories::CATEGORIES.iter().find(|c| c.id == id) {
+            let o = s.overrides.entry(id.to_string()).or_default();
+            if let Some(l) = label {
+                o.label = (l != b.label).then(|| l.to_string());
+            }
+            if let Some(bk) = bucket {
+                o.bucket = (bk != b.bucket).then_some(bk);
+            }
+            if let Some(h) = hidden {
+                o.hidden = h;
+            }
+            if o.label.is_none() && o.bucket.is_none() && !o.hidden {
+                s.overrides.remove(id);
+            }
+        } else {
+            anyhow::bail!("catégorie inconnue {id}");
+        }
+        self.set_setting(categories::SETTING_KEY, &s)
+    }
+
+    /// Delete a household category: its transactions and rules move to `target`.
+    /// Built-in categories can only be hidden. Returns how many transactions moved.
+    pub fn delete_category(&mut self, id: &str, target: &str) -> Result<usize> {
+        anyhow::ensure!(
+            categories::CATEGORIES.iter().all(|c| c.id != id),
+            "les catégories intégrées ne se suppriment pas : masquez-la"
+        );
+        anyhow::ensure!(
+            id != target,
+            "choisissez une autre catégorie de destination"
+        );
+        anyhow::ensure!(categories::is_valid(target), "catégorie inconnue {target}");
+        let mut s = categories::settings();
+        anyhow::ensure!(
+            s.custom.iter().any(|c| c.id == id),
+            "catégorie inconnue {id}"
+        );
+
+        // Move transactions, keeping who decided (one event per source).
+        let txs = self.store.all()?;
+        let mut moved = 0;
+        for src in [
+            None,
+            Some(Source::User),
+            Some(Source::Rule),
+            Some(Source::Bank),
+            Some(Source::Llm),
+        ] {
+            let ids: Vec<String> = txs
+                .iter()
+                .filter(|t| t.category.as_deref() == Some(id) && t.source == src)
+                .map(|t| t.id.clone())
+                .collect();
+            moved += self.categorize(ids, Some(target.to_string()), src)?;
+        }
+        for r in self.store.rules()?.into_iter().filter(|r| r.category == id) {
+            self.record(Event::RuleAdd {
+                pattern: r.pattern,
+                category: target.to_string(),
+                sign: r.sign,
+                amount: r.amount,
+            })?;
+        }
+        s.custom.retain(|c| c.id != id);
+        self.set_setting(categories::SETTING_KEY, &s)?;
+        Ok(moved)
     }
 
     /// Write a shareable document into `<vault>/reports/`.
@@ -460,6 +577,17 @@ mod tests {
         assert_eq!(t.category.as_deref(), Some("loisirs"));
         assert_eq!(a.store().rules().unwrap().len(), 1);
         assert_eq!(a.devices().unwrap().len(), 2);
+
+        // Custom categories are shared too.
+        let id = b.add_category("Animaux", Bucket::Needs).unwrap();
+        assert_eq!(id, "animaux");
+        b.categorize(vec![t.id.clone()], Some(id.clone()), Some(Source::User))
+            .unwrap();
+        a.refresh().unwrap();
+        assert!(categories::is_valid("animaux"));
+        let moved = a.delete_category("animaux", "loisirs").unwrap();
+        assert_eq!(moved, 1);
+        assert!(!categories::is_valid("animaux"));
         fs::remove_dir_all(&root).ok();
     }
 }

@@ -73,8 +73,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<RulesCmd>,
     },
-    /// Catégories disponibles
-    Categories,
+    /// Catégories : lister, ajouter, renommer, masquer, supprimer
+    Categories {
+        #[command(subcommand)]
+        cmd: Option<CatCmd>,
+    },
     /// Statistiques : revenus, dépenses, catégories, charges récurrentes
     Stats {
         /// Limiter aux N derniers mois
@@ -157,6 +160,43 @@ enum RulesCmd {
         #[arg(long)]
         revert: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CatCmd {
+    List,
+    /// Ajouter une catégorie (type : needs | wants | savings | income | internal)
+    Add {
+        label: String,
+        #[arg(long, default_value = "wants")]
+        bucket: String,
+    },
+    /// Renommer et/ou changer le type d'une catégorie
+    Edit {
+        id: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        bucket: Option<String>,
+    },
+    /// Masquer une catégorie intégrée (elle n'est plus proposée)
+    Hide {
+        id: String,
+    },
+    Show {
+        id: String,
+    },
+    /// Supprimer une catégorie perso ; ses opérations et règles vont dans --into
+    Rm {
+        id: String,
+        #[arg(long)]
+        into: String,
+    },
+}
+
+fn parse_bucket(s: &str) -> Result<budget_core::categories::Bucket> {
+    serde_json::from_value(serde_json::Value::String(s.to_lowercase()))
+        .context("type inconnu (needs, wants, savings, income, internal)")
 }
 
 #[derive(Subcommand)]
@@ -322,11 +362,29 @@ fn run(cli: Cli) -> Result<()> {
                 println!("Règle supprimée{}.", if revert { format!(", {n} opération(s) déclassée(s) puis reclassées automatiquement") } else { String::new() });
             }
         },
-        Cmd::Categories => {
-            for c in categories::CATEGORIES {
-                println!("{:<20} {:<10} {}", c.id, format!("{:?}", c.bucket).to_lowercase(), c.label);
+        Cmd::Categories { cmd } => match cmd.unwrap_or(CatCmd::List) {
+            CatCmd::List => {
+                for c in categories::all() {
+                    let tag = if c.hidden { " (masquée)" } else if !c.builtin { " (perso)" } else { "" };
+                    println!("{:<22} {:<10} {}{tag}", c.id, format!("{:?}", c.bucket).to_lowercase(), c.label);
+                }
             }
-        }
+            CatCmd::Add { label, bucket } => {
+                let id = book.add_category(&label, parse_bucket(&bucket)?)?;
+                println!("Catégorie ajoutée : {id}");
+            }
+            CatCmd::Edit { id, label, bucket } => {
+                let bucket = bucket.as_deref().map(parse_bucket).transpose()?;
+                book.update_category(&id, label.as_deref(), bucket, None)?;
+                println!("Catégorie modifiée.");
+            }
+            CatCmd::Hide { id } => book.update_category(&id, None, None, Some(true))?,
+            CatCmd::Show { id } => book.update_category(&id, None, None, Some(false))?,
+            CatCmd::Rm { id, into } => {
+                let n = book.delete_category(&id, &into)?;
+                println!("Catégorie supprimée, {n} opération(s) déplacée(s) vers {into}.");
+            }
+        },
         Cmd::Stats { months, json } => {
             let o = overview(&book, months)?;
             if json {
@@ -494,7 +552,7 @@ fn prompt(msg: &str) -> Result<Option<String>> {
 }
 
 fn print_categories() {
-    for (i, c) in categories::CATEGORIES.iter().enumerate() {
+    for (i, c) in categories::visible().iter().enumerate() {
         print!("{:>2}. {:<20}", i + 1, c.id);
         if i % 3 == 2 {
             println!();
@@ -599,8 +657,8 @@ fn assist(book: &mut Book, ai: bool, all: bool, a: &LlmArgs) -> Result<()> {
                     None => continue,
                 },
                 s => match s.parse::<usize>() {
-                    Ok(n) if n >= 1 && n <= categories::CATEGORIES.len() => {
-                        categories::CATEGORIES[n - 1].id.to_string()
+                    Ok(n) if n >= 1 && n <= categories::visible().len() => {
+                        categories::visible()[n - 1].id.clone()
                     }
                     _ if categories::is_valid(s) => s.to_string(),
                     _ => {

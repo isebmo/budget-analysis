@@ -19,6 +19,7 @@ Les données peuvent être partagées entre plusieurs ordinateurs via un simple 
 - **Serveur MCP** (`budget mcp`) : un agent (Claude Code, Codex, Claude Desktop…) peut lire les chiffres, classer, renseigner le foyer et écrire le rapport.
 - **Statistiques** : revenus / dépenses / épargne par mois, par catégorie, charges récurrentes (loyer, abonnements…), principaux marchands.
 - **Train de vie** : part essentiel / confort / épargne (lecture « 50/30/20 »), taux d'effort logement, dépense par unité de consommation (échelle OCDE/INSEE).
+- **Catégories personnalisables** (Réglages ou `budget categories`), partagées entre les appareils.
 - **Profil du foyer** : adultes, âges des enfants, revenus, logement, objectif d'épargne, projets → recommandations personnalisées.
 - **Partage multi-ordinateurs** par dossier synchronisé, sans serveur et sans conflit de synchronisation.
 - **Rapport Markdown** déposé dans le dossier partagé, lisible sans l'app.
@@ -82,7 +83,7 @@ Un relevé fictif est fourni pour essayer : `budget import examples/boursorama-e
 | `list [--unclassified] [-s texte] [--category c] [--from/--to]` | Lister les opérations |
 | `set <id> <catégorie>` | Classer une opération à la main |
 | `rules [list\|add\|rm]` | Règles apprises (`rules add "BOULANGERIE DUPONT" courses --sign -1`, `--amount=-1479,06` pour un montant exact, `rm … --revert` pour annuler son classement) |
-| `categories` | Catégories et leur type (essentiel / confort / épargne / revenu / interne) |
+| `categories [list\|add\|edit\|hide\|show\|rm]` | Catégories : ajouter, renommer, changer de type (essentiel / confort / épargne / revenu / interne), masquer, supprimer en déplaçant les opérations |
 | `stats [-m N] [--json]` | Statistiques |
 | `advise [-m N] [--ai]` | Recommandations |
 | `report [-m N] [--ai] [-o fichier]` | Rapport Markdown |
