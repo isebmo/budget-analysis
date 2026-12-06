@@ -75,6 +75,7 @@ pub const CATEGORIES: &[Category] = &[
     cat!("retraits", "Retraits d'espèces", Wants),
     cat!("divers", "Divers", Wants),
     cat!("epargne", "Épargne & investissement", Savings),
+    cat!("epargne_enfants", "Épargne des enfants (livrets, assurance vie…)", Savings),
     cat!("salaire", "Salaires", Income),
     cat!(
         "revenus_autres",
