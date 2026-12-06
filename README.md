@@ -8,12 +8,12 @@ analyse de votre train de vie et recommandations personnalisées selon votre foy
 Les données peuvent être partagées entre plusieurs ordinateurs via un simple dossier synchronisé
 (Google Drive, iCloud Drive, Dropbox, OneDrive, Syncthing…).
 
-> Statut : v0.1, CLI + serveur MCP. Interface graphique multiplateforme prévue (voir la feuille de route).
+> Statut : v0.1 : application macOS (Tauri), CLI et serveur MCP. Windows et Linux compilent le cœur et la CLI ; l'app de bureau y est à tester.
 
 ## Fonctionnalités
 
-- **Import Boursorama** : export CSV des opérations (`;`, UTF-8 ou Windows-1252, colonnes repérées par nom). Ré-importer un fichier ne crée pas de doublons.
-- **Classement automatique**, dans cet ordre : vos règles → ~200 mots-clés français (enseignes, opérateurs, impôts…) → catégorie fournie par la banque.
+- **Import Boursorama** : export CSV des opérations, ancien format (`dateOp;…;amount`) comme nouveau (`Date Opération;…;Solde`), plusieurs comptes et cartes dans un même fichier. Les relevés mensuels de carte à débit différé sont neutralisés (sinon les achats compteraient deux fois). Ré-importer un fichier ne crée pas de doublons.
+- **Classement automatique**, dans cet ordre : vos règles → catégorie fournie par la banque (issue du code commerçant de la carte) → ~200 mots-clés français (enseignes, opérateurs, impôts…).
 - **Classement assisté** (`budget assist`) : les marchands **récurrents** non classés d'abord, une question par marchand (pas par opération), la réponse devient une règle ; puis, si vous le voulez, le reste.
 - **IA optionnelle** : Gemini, OpenRouter, Claude Code CLI ou Codex CLI, détectés automatiquement. Suggestions de catégories et analyse rédigée.
 - **Serveur MCP** (`budget mcp`) : un agent (Claude Code, Codex, Claude Desktop…) peut lire les chiffres, classer, renseigner le foyer et écrire le rapport.
@@ -25,11 +25,30 @@ Les données peuvent être partagées entre plusieurs ordinateurs via un simple 
 
 ## Installation
 
+### Application de bureau (macOS)
+
+```sh
+git clone https://github.com/isebmo/budget-analysis && cd budget-analysis/apps/desktop
+bunx @tauri-apps/cli@2 build --bundles app   # ou npx
+cp -R "../../target/release/bundle/macos/Budget Analysis.app" /Applications/
+```
+
+Tableau de bord (revenus/dépenses par mois, train de vie, dépenses par catégorie), opérations avec
+reclassement en un clic, page « À classer » (récurrents d'abord, suggestions IA), analyse et conseils,
+profil du foyer, réglages du dossier partagé et de l'IA. Glissez-déposez vos CSV dans la fenêtre.
+Raccourcis : ⌘O importer, ⌘1…⌘6 pages.
+
+L'app reprend le `PATH` et les variables `*_API_KEY` de votre shell de connexion : Claude Code, Codex
+et les clés Gemini/OpenRouter sont trouvés même quand elle est lancée depuis le Finder.
+
+### Ligne de commande
+
 ```sh
 cargo install --git https://github.com/isebmo/budget-analysis budget-analysis
 ```
 
 Fonctionne sur macOS, Linux et Windows (Rust 1.87+). La commande installée s'appelle `budget`.
+L'app et la CLI partagent les mêmes données.
 
 ## Démarrage rapide
 
@@ -109,7 +128,7 @@ machine et ne sont jamais copiées dans le coffre.
 | `codex` | Codex CLI installé (`codex`) | celui de votre compte |
 
 `budget llm status` montre ce qui est disponible ; `--provider` et `--model` choisissent pour une commande,
-`budget llm use claude` fixe le choix sur la machine.
+`budget llm use claude` fixe le choix sur la machine. En mode automatique, si un fournisseur échoue (connexion expirée, quota), le suivant est essayé.
 
 **Ce qui est envoyé** : pour le classement, la clé marchand (ex. `CARREFOUR MARKET`), le sens, le nombre
 d'opérations, le montant moyen et la catégorie banque ; pour l'analyse, uniquement des chiffres agrégés et le
@@ -147,18 +166,21 @@ puis écris un rapport sur notre train de vie avec ton analyse. »
 ## Architecture
 
 ```
+apps/
+└── desktop       application Tauri 2 (Rust + HTML/JS sans framework) sur budget-core
 crates/
 ├── budget-core   bibliothèque : import, normalisation des libellés, règles, coffre (journaux + cache SQLite),
 │                 statistiques, recommandations, fournisseurs IA, rapport
 └── budget-cli    binaire `budget` : CLI + serveur MCP
 ```
 
-Le cœur est une bibliothèque sans interface : la future application graphique (et d'autres banques)
+Le cœur est une bibliothèque sans interface : l'app de bureau, la CLI, le serveur MCP (et demain d'autres banques)
 s'y branchent sans rien dupliquer.
 
 ## Feuille de route
 
-- [ ] Application graphique multiplateforme (Tauri 2 : macOS, Windows, Linux, puis iOS / Android) sur `budget-core`
+- [x] Application de bureau Tauri 2 (macOS)
+- [ ] Paquets Windows / Linux signés, puis iOS / Android
 - [ ] Autres banques : CSV génériques avec correspondance de colonnes, OFX/QIF, puis Crédit Agricole, BNP, Société Générale, Fortuneo…
 - [ ] Chiffrement du coffre partagé (phrase de passe, `age`)
 - [ ] Budgets par catégorie et alertes de dépassement

@@ -217,75 +217,113 @@ pub const BUILTIN_RULES: &[(&str, &str, i8)] = &[
     ("VIR INTERNE", "virements_internes", 0),
 ];
 
-/// Map a Boursorama category (and its parent) to ours. Used only as a fallback.
+/// Boursorama category keywords → our category. Matched on the category first,
+/// then on its parent. `None` = too generic, ask the user.
+const BANK_MAP: &[(&str, Option<&str>)] = &[
+    ("MOUVEMENTS INTERNES", Some("virements_internes")),
+    ("COMPTES A COMPTES", Some("virements_internes")),
+    ("DEBIT DIFFERE", Some("virements_internes")),
+    ("CREDIT CARTE", Some("virements_internes")),
+    ("NON CATEGORISE", None),
+    ("A CATEGORISER", None),
+    ("VIREMENTS EMIS", None),
+    ("CHEQUES", None),
+    ("AUTRES DEPENSES", None),
+    ("VIE QUOTIDIENNE - AUTRES", None),
+    ("SALAIRE", Some("salaire")),
+    ("REVENUS D'ACTIVITE", Some("salaire")),
+    ("ALLOCATION", Some("revenus_autres")),
+    ("VIREMENTS RECUS", Some("revenus_autres")),
+    ("OFFRES BOURSOBANK", Some("revenus_autres")),
+    ("EPARGNE", Some("epargne")),
+    ("PLACEMENT", Some("epargne")),
+    ("EMPRUNT IMMOBILIER", Some("logement")),
+    ("LOYER", Some("logement")),
+    ("ASSURANCE", Some("assurances")),
+    ("MUTUELLE", Some("assurances")),
+    ("ENERGIE", Some("energie")),
+    ("ELECTRICITE", Some("energie")),
+    ("EAU", Some("energie")),
+    ("ALIMENTATION", Some("courses")),
+    ("SUPERMARCHE", Some("courses")),
+    ("RESTAURANT", Some("restaurants")),
+    ("TELEPHON", Some("telecom")),
+    ("MULTIMEDIA", Some("telecom")),
+    ("INTERNET", Some("telecom")),
+    ("JOURNAUX", Some("abonnements")),
+    ("ABONNEMENT", Some("abonnements")),
+    ("CARBURANT", Some("transport")),
+    ("PEAGE", Some("transport")),
+    ("PARKING", Some("transport")),
+    ("ENTRETIEN - REPARATION", Some("transport")),
+    ("TAXI", Some("transport")),
+    ("TRANSPORTS QUOTIDIENS", Some("transport")),
+    ("AUTO & MOTO", Some("transport")),
+    ("HEBERGEMENT", Some("voyages")),
+    ("AGENCES DE VOYAGES", Some("voyages")),
+    ("SANTE", Some("sante")),
+    ("MEDECIN", Some("sante")),
+    ("PHARMACIE", Some("sante")),
+    ("IMPOT", Some("impots")),
+    ("TAXE", Some("impots")),
+    ("URSSAF", Some("impots")),
+    ("FRAIS BANCAIRES", Some("banque")),
+    ("RETRAIT", Some("retraits")),
+    ("DONS", Some("cadeaux")),
+    ("CADEAU", Some("cadeaux")),
+    ("SOLIDARITE", Some("cadeaux")),
+    ("BIEN-ETRE", Some("beaute")),
+    ("COIFFEUR", Some("beaute")),
+    ("CLUB", Some("loisirs")),
+    ("DIVERTISSEMENT", Some("loisirs")),
+    ("LOISIRS", Some("loisirs")),
+    ("ELECTRONIQUE", Some("shopping")),
+    ("MOBILIER", Some("shopping")),
+    ("VETEMENTS", Some("shopping")),
+    ("BRICOLAGE", Some("shopping")),
+    ("LIVRES", Some("shopping")),
+    ("EQUIPEMENTS SPORTIFS", Some("shopping")),
+    ("ENFANT", Some("enfants")),
+    ("SCOLARITE", Some("enfants")),
+    ("GARDE", Some("enfants")),
+    ("VOYAGE", Some("voyages")),
+    ("LOGEMENT", Some("logement")),
+];
+
+/// Map a Boursorama category (and its parent) to ours.
 pub fn map_bank_category(
     cat: Option<&str>,
     parent: Option<&str>,
     amount: Money,
 ) -> Option<&'static str> {
+    let lookup = |s: &str| -> Option<Option<&'static str>> {
+        if s.is_empty() {
+            return None;
+        }
+        BANK_MAP
+            .iter()
+            .find(|(k, _)| s.contains(k))
+            .map(|(_, v)| *v)
+    };
     let c = fold(cat.unwrap_or(""));
     let p = fold(parent.unwrap_or(""));
-    let has = |s: &str, k: &str| s.contains(k);
-    let any = |k: &str| has(&c, k) || has(&p, k);
-    if c.is_empty() && p.is_empty() {
-        return None;
+    let found = match lookup(&c) {
+        Some(v) => v,
+        None => lookup(&p).flatten(),
+    };
+    match found {
+        // A positive amount in a spending category is a refund: it stays in that
+        // category and reduces its total.
+        Some(c) => Some(c),
+        None if amount > 0
+            && !c.is_empty()
+            && !c.contains("NON CATEGORISE")
+            && !c.contains("VIREMENTS") =>
+        {
+            Some("revenus_autres")
+        }
+        None => None,
     }
-    if c.contains("NON CATEGORISE") || c.contains("A CATEGORISER") {
-        return None;
-    }
-    Some(if any("VIREMENT INTERNE") || any("MOUVEMENTS INTERNES") {
-        "virements_internes"
-    } else if amount > 0 && (any("SALAIRE") || any("REVENUS D'ACTIVITE")) {
-        "salaire"
-    } else if amount > 0 {
-        "revenus_autres"
-    } else if any("EPARGNE") || any("PLACEMENT") {
-        "epargne"
-    } else if any("LOYER") || any("CREDIT IMMO") || any("LOGEMENT") || any("CHARGES") {
-        "logement"
-    } else if any("ELECTRICITE") || any("GAZ") || any("EAU") {
-        "energie"
-    } else if any("ALIMENTATION") || any("SUPERMARCHE") {
-        "courses"
-    } else if any("RESTAURANT") || any("BAR") || any("FAST FOOD") {
-        "restaurants"
-    } else if any("TELEPHON") || any("INTERNET") || any("TELECOM") {
-        "telecom"
-    } else if any("CARBURANT") || any("TRANSPORT") || any("PEAGE") || any("AUTO") || any("VEHICULE")
-    {
-        "transport"
-    } else if any("SANTE") || any("MEDECIN") || any("PHARMACIE") {
-        "sante"
-    } else if any("ASSURANCE") || any("MUTUELLE") {
-        "assurances"
-    } else if any("IMPOT") || any("TAXE") {
-        "impots"
-    } else if any("FRAIS BANCAIRES") || any("BANQUE") {
-        "banque"
-    } else if any("ENFANT") || any("SCOLARITE") || any("GARDE") {
-        "enfants"
-    } else if any("VOYAGE") || any("VACANCES") || any("HOTEL") {
-        "voyages"
-    } else if any("ABONNEMENT") || any("MULTIMEDIA") {
-        "abonnements"
-    } else if any("LOISIR") || any("SORTIE") || any("SPORT") || any("CULTURE") {
-        "loisirs"
-    } else if any("RETRAIT") || any("ESPECES") {
-        "retraits"
-    } else if any("CADEAU") || any("DON") {
-        "cadeaux"
-    } else if any("SHOPPING")
-        || any("HABILLEMENT")
-        || any("ACHAT")
-        || any("HIGH TECH")
-        || any("MAISON")
-    {
-        "shopping"
-    } else if any("BEAUTE") || any("COIFFEUR") || any("SOIN") {
-        "beaute"
-    } else {
-        return None;
-    })
 }
 
 fn sign_ok(sign: i8, amount: Money) -> bool {
@@ -550,6 +588,29 @@ mod tests {
             map_bank_category(Some("Alimentation"), Some("Vie quotidienne"), -100),
             Some("courses")
         );
-        assert_eq!(map_bank_category(Some("Non catégorisé"), None, -100), None);
+        assert_eq!(
+            map_bank_category(Some("Non catégorisé"), Some("Non catégorisé"), -100),
+            None
+        );
+        assert_eq!(
+            map_bank_category(
+                Some("Prélèvements cartes débit différé et cartes crédit conso"),
+                Some("Mouvements internes débiteurs"),
+                -48646
+            ),
+            Some("virements_internes")
+        );
+        assert_eq!(
+            map_bank_category(Some("Carburant"), Some("Auto & Moto"), -4084),
+            Some("transport")
+        );
+        assert_eq!(
+            map_bank_category(Some("Remboursements frais de santé"), Some("Santé"), 2300),
+            Some("sante")
+        );
+        assert_eq!(
+            map_bank_category(Some("Virements émis"), Some("Virements émis"), -100),
+            None
+        );
     }
 }

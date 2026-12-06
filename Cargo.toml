@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/budget-core", "crates/budget-cli"]
+members = ["crates/budget-core", "crates/budget-cli", "apps/desktop"]
 
 [workspace.package]
 version = "0.1.0"

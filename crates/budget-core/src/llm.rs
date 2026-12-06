@@ -23,6 +23,9 @@ pub const PROVIDERS: &[&str] = &["gemini", "openrouter", "claude", "codex"];
 pub struct Provider {
     pub name: String,
     pub model: Option<String>,
+    /// When chosen automatically: other available providers, tried in order if
+    /// this one fails (expired login, quota…).
+    pub fallbacks: Vec<String>,
 }
 
 fn in_path(bin: &str) -> bool {
@@ -66,13 +69,43 @@ impl Provider {
                 anyhow!("aucun fournisseur IA : définissez GEMINI_API_KEY ou OPENROUTER_API_KEY, ou installez Claude Code / Codex")
             })?,
         };
+        let fallbacks = if preferred.is_none() {
+            avail
+                .iter()
+                .filter(|p| **p != name)
+                .map(|p| p.to_string())
+                .collect()
+        } else {
+            vec![]
+        };
         Ok(Provider {
             name: name.to_string(),
             model,
+            fallbacks,
         })
     }
 
     pub fn complete(&self, prompt: &str) -> Result<String> {
+        match self.complete_one(prompt) {
+            Ok(r) => Ok(r),
+            Err(first) => {
+                for name in &self.fallbacks {
+                    // A model name only makes sense for the provider it was set for.
+                    let p = Provider {
+                        name: name.clone(),
+                        model: None,
+                        fallbacks: vec![],
+                    };
+                    if let Ok(r) = p.complete_one(prompt) {
+                        return Ok(r);
+                    }
+                }
+                Err(first)
+            }
+        }
+    }
+
+    fn complete_one(&self, prompt: &str) -> Result<String> {
         match self.name.as_str() {
             "gemini" => self.gemini(prompt),
             "openrouter" => self.openrouter(prompt),

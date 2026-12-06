@@ -27,33 +27,38 @@ pub fn parse(text: &str) -> Result<ImportReport> {
         .trim(csv::Trim::All)
         .from_reader(text.as_bytes());
 
-    let headers: Vec<String> = rdr
-        .headers()?
-        .iter()
-        .map(|h| h.trim().to_lowercase())
-        .collect();
+    // Header names are compared folded (upper case, no accents): both the English
+    // export (`dateOp;…;amount`) and the French one (`Date Opération;…;Solde`) work.
+    let headers: Vec<String> = rdr.headers()?.iter().map(crate::normalize::fold).collect();
     let col = |names: &[&str]| {
         names
             .iter()
             .find_map(|n| headers.iter().position(|h| h == n))
     };
 
+    // In the French export the amount column is called "Solde" and the account
+    // balance comes later under the same name: the first "Solde" is the amount.
     let (Some(c_date), Some(c_label), Some(c_amount)) = (
-        col(&["dateop", "date operation", "date"]),
-        col(&["label", "libelle"]),
-        col(&["amount", "montant"]),
+        col(&["DATEOP", "DATE OPERATION", "DATE"]),
+        col(&["LABEL", "LIBELLE"]),
+        col(&["AMOUNT", "MONTANT", "SOLDE"]),
     ) else {
         bail!(
             "en-tête Boursorama non reconnu (attendu dateOp;…;label;…;amount). Trouvé : {}",
             headers.join(";")
         );
     };
-    let c_val = col(&["dateval", "date valeur"]);
-    let c_cat = col(&["category", "categorie"]);
-    let c_parent = col(&["categoryparent", "categorie parent"]);
-    let c_supplier = col(&["supplierfound"]);
-    let c_comment = col(&["comment", "commentaire"]);
-    let c_account = col(&["accountnum", "accountlabel"]);
+    let c_val = col(&["DATEVAL", "DATE VALEUR"]);
+    let c_cat = col(&["CATEGORY", "CATEGORIE"]);
+    let c_parent = col(&["CATEGORYPARENT", "CATEGORIE PARENTE", "CATEGORIE PARENT"]);
+    let c_supplier = col(&["SUPPLIERFOUND", "LIBELLE SUGGERE"]);
+    let c_comment = col(&["COMMENT", "COMMENTAIRE"]);
+    let c_account = col(&[
+        "ACCOUNTLABEL",
+        "LIBELLE COMPTE",
+        "ACCOUNTNUM",
+        "NUMERO COMPTE",
+    ]);
 
     let mut seen: HashMap<String, u32> = HashMap::new();
     let mut transactions = Vec::new();
@@ -85,10 +90,14 @@ pub fn parse(text: &str) -> Result<ImportReport> {
         let label = get(Some(c_label)).unwrap_or_default();
         let account = get(c_account);
         let supplier = get(c_supplier);
+        // The bank's suggested label is usually a clean merchant name, but for
+        // transfers it repeats the raw label and for some wallets it is a
+        // fragment such as "*paiement": normalise it, and fall back to the label.
         let merchant = supplier
             .as_deref()
-            .map(crate::normalize::fold)
-            .filter(|s| !s.is_empty())
+            .filter(|s| s.trim().chars().next().is_some_and(|c| c.is_alphanumeric()))
+            .map(merchant_key)
+            .filter(|s| s.chars().count() >= 3)
             .unwrap_or_else(|| merchant_key(&label));
 
         let base = format!(
@@ -145,6 +154,27 @@ mod tests {
         assert_eq!(
             parse(SAMPLE).unwrap().transactions[1].id,
             r.transactions[1].id
+        );
+    }
+
+    #[test]
+    fn parses_french_export() {
+        let text = "\u{feff}\"Date Opération\";\"Date Valeur\";Libellé;\"Libellé Suggéré\";Catégorie;\"Catégorie Parente\";Solde;Commentaire;\"Numéro Compte\";\"Libellé Compte\";Solde;Pointage
+2026-11-30;2026-11-30;\"CARTE 28/11/26 INTERMARCHE\";Intermarché;Alimentation;\"Vie quotidienne\";-27,83;;4810********0000;ULTIM;-27.83;Non
+2026-11-02;2026-11-02;\"Relevé différé Carte 4810********0000\";;\"Prélèvements cartes débit différé et cartes crédit conso\";\"Mouvements internes débiteurs\";-486,46;;00012345678;\"BoursoBank (joint)\";2711.85;Non
+";
+        let r = parse(&crate::import::decode(text.as_bytes())).unwrap();
+        assert_eq!(r.transactions.len(), 2);
+        let t = &r.transactions[0];
+        assert_eq!(t.amount, -2783);
+        assert_eq!(t.merchant, "INTERMARCHE");
+        assert_eq!(t.account.as_deref(), Some("ULTIM"));
+        let wallet = parse("dateOp;label;supplierFound;amount\n2026-01-01;CARTE 19/11/26 PAYPAL *PAIEMENT CB*5220;*paiement;-10,00\n2026-01-02;VIR SEPA DUPONT JEAN;VIR SEPA DUPONT Jean;-5,00\n").unwrap();
+        assert_eq!(wallet.transactions[0].merchant, "PAYPAL PAIEMENT");
+        assert_eq!(wallet.transactions[1].merchant, "DUPONT JEAN");
+        assert_eq!(
+            r.transactions[1].bank_category_parent.as_deref(),
+            Some("Mouvements internes débiteurs")
         );
     }
 

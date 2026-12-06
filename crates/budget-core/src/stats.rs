@@ -59,6 +59,8 @@ pub struct Overview {
     pub savings_rate_pct: f64,
     pub needs_pct: f64,
     pub wants_pct: f64,
+    /// Unclassified spending, percent of income (neither needs nor wants yet).
+    pub unclassified_pct: f64,
 }
 
 /// Keep only the last `months` months of data (ending with the most recent transaction).
@@ -89,7 +91,7 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
     let mut months: BTreeMap<String, MonthFigures> = BTreeMap::new();
     let mut cats: HashMap<String, (Money, usize)> = HashMap::new();
     let mut merchants: HashMap<String, Money> = HashMap::new();
-    let (mut needs, mut wants) = (0, 0);
+    let (mut needs, mut wants, mut unclassified_spend) = (0, 0, 0);
     let mut unclassified = 0;
     let mut unclassified_amount = 0;
 
@@ -99,6 +101,7 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
             month: key,
             ..Default::default()
         });
+        let is_unclassified = t.category.is_none();
         let bucket = match t.category.as_deref() {
             Some(c) => categories::bucket_of(c),
             None => {
@@ -118,7 +121,9 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
             Bucket::Needs | Bucket::Wants => {
                 // Refunds (positive amounts in a spending category) reduce spending.
                 m.spending -= t.amount;
-                if bucket == Bucket::Needs {
+                if is_unclassified {
+                    unclassified_spend -= t.amount
+                } else if bucket == Bucket::Needs {
                     needs -= t.amount
                 } else {
                     wants -= t.amount
@@ -167,10 +172,10 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
             }
         })
         .collect();
-    categories.sort_by(|a, b| b.total.cmp(&a.total));
+    categories.sort_by_key(|c| std::cmp::Reverse(c.total));
 
     let mut top_merchants: Vec<(String, Money)> = merchants.into_iter().collect();
-    top_merchants.sort_by(|a, b| b.1.cmp(&a.1));
+    top_merchants.sort_by_key(|m| std::cmp::Reverse(m.1));
     top_merchants.truncate(15);
 
     Some(Overview {
@@ -190,6 +195,7 @@ pub fn overview(txs: &[Transaction]) -> Option<Overview> {
         savings_rate_pct: pct(total_income - total_spending, total_income),
         needs_pct: pct(needs, total_income),
         wants_pct: pct(wants, total_income),
+        unclassified_pct: pct(unclassified_spend, total_income),
     })
 }
 
@@ -235,6 +241,6 @@ pub fn recurring_charges(txs: &[Transaction]) -> Vec<RecurringCharge> {
             last_date: last.date,
         });
     }
-    out.sort_by(|a, b| b.monthly_amount.cmp(&a.monthly_amount));
+    out.sort_by_key(|r| std::cmp::Reverse(r.monthly_amount));
     out
 }

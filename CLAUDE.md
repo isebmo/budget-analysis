@@ -1,6 +1,9 @@
 # Budget Analysis
 
-Workspace Rust : `crates/budget-core` (lib) + `crates/budget-cli` (binaire `budget`, CLI + MCP stdio).
+Workspace Rust : `crates/budget-core` (lib) + `crates/budget-cli` (binaire `budget`, CLI + MCP stdio) + `apps/desktop` (app Tauri 2, UI en HTML/JS sans framework dans `apps/desktop/ui`).
+
+- App : `cargo run -p budget-desktop` (dev) ; bundle : `cd apps/desktop && bunx @tauri-apps/cli@2 build --bundles app`
+- `tauri-plugin-dialog` est épinglé (2.4.x) tant que le Rust local est en 1.93.
 
 - Vérifier : `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test`
 - Essayer sans toucher à ses données : `BUDGET_HOME=/tmp/x cargo run -- import examples/boursorama-exemple.csv`

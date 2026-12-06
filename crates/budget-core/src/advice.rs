@@ -52,7 +52,7 @@ pub fn recommendations(o: &Overview, h: Option<&Household>) -> Vec<Advice> {
             out.push(adv(
                 Level::Warning,
                 "Classement incomplet",
-                format!("{:.0} % des opérations ne sont pas classées : lancez `budget assist` pour fiabiliser l'analyse.", share),
+                format!("{:.0} % des opérations ne sont pas classées : classez-les (page « À classer » ou `budget assist`) pour fiabiliser l'analyse.", share),
             ));
         }
     }
