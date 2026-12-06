@@ -194,6 +194,13 @@ pub fn recommendations(o: &Overview, h: Option<&Household>) -> Vec<Advice> {
                 n_subs, fmt_eur(subs), fmt_eur(subs * 12))));
     }
 
+    let home = cat_monthly(o, "emploi_domicile");
+    if home > 0 {
+        out.push(adv(Level::Tip, "Emploi à domicile : crédit d'impôt",
+            format!("{} / mois ({} / an) pour l'emploi à domicile. Ces sommes ouvrent droit à un crédit d'impôt de 50 % dans la limite des plafonds : vérifiez qu'elles sont bien déclarées (montant déjà déduit des aides perçues).",
+                fmt_eur(home), fmt_eur(home * 12))));
+    }
+
     let fees = cat_monthly(o, "banque");
     if fees > 300 {
         out.push(adv(Level::Tip, "Frais bancaires",

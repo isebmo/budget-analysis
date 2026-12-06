@@ -173,7 +173,14 @@ pub const BUILTIN_RULES: &[(&str, &str, i8)] = &[
     ("DGFIP", "impots", -1),
     ("IMPOT", "impots", 0),
     ("TRESOR PUBLIC", "impots", -1),
-    ("URSSAF", "impots", -1),
+    ("URSSAF", "emploi_domicile", -1),
+    ("CESU", "emploi_domicile", -1),
+    ("AXEO", "emploi_domicile", -1),
+    ("O2 CARE", "emploi_domicile", -1),
+    ("SHIVA", "emploi_domicile", -1),
+    ("ADHAP", "emploi_domicile", -1),
+    ("FAMILY SPHERE", "emploi_domicile", -1),
+    ("YOOPIES", "emploi_domicile", -1),
     ("AMENDE", "impots", -1),
     ("ANTAI", "impots", -1),
     ("COTISATION", "banque", -1),
@@ -211,7 +218,7 @@ pub const BUILTIN_RULES: &[(&str, &str, i8)] = &[
     // Enfants
     ("CRECHE", "enfants", -1),
     ("CANTINE", "enfants", -1),
-    ("PAJEMPLOI", "enfants", -1),
+    ("PAJEMPLOI", "emploi_domicile", -1),
     ("ECOLE", "enfants", -1),
     // Épargne
     ("LIVRET", "epargne", 0),
@@ -293,7 +300,12 @@ const BANK_MAP: &[(&str, Option<&str>)] = &[
     ("PHARMACIE", Some("sante")),
     ("IMPOT", Some("impots")),
     ("TAXE", Some("impots")),
-    ("URSSAF", Some("impots")),
+    // For a household, Urssaf debits are the employer contributions of CESU /
+    // Pajemploi: home employment, not taxes.
+    ("URSSAF", Some("emploi_domicile")),
+    ("CHARGES PATRONALES", Some("emploi_domicile")),
+    ("EMPLOI A DOMICILE", Some("emploi_domicile")),
+    ("SERVICES A LA PERSONNE", Some("emploi_domicile")),
     ("FRAIS BANCAIRES", Some("banque")),
     ("RETRAIT", Some("retraits")),
     ("DONS", Some("cadeaux")),
@@ -401,15 +413,16 @@ pub fn propose(rules: &[Rule], t: &Transaction) -> Option<(String, Source)> {
     if let Some(r) = match_user_rule(rules, t) {
         return Some((r.category.clone(), Source::User));
     }
-    if let Some(c) = match_builtin(t) {
-        return Some((c.to_string(), Source::Rule));
-    }
-    map_bank_category(
+    // The bank's category comes from the card network's merchant code: more
+    // reliable than our keywords when present (e.g. fuel bought at a supermarket).
+    if let Some(c) = map_bank_category(
         t.bank_category.as_deref(),
         t.bank_category_parent.as_deref(),
         t.amount,
-    )
-    .map(|c| (c.to_string(), Source::Bank))
+    ) {
+        return Some((c.to_string(), Source::Bank));
+    }
+    match_builtin(t).map(|c| (c.to_string(), Source::Rule))
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -438,7 +451,15 @@ pub fn auto_classify(book: &mut Book) -> Result<AutoReport> {
         let apply = match src {
             // A rule never overrides a transaction that was categorised by hand.
             Source::User => !manual && t.category.as_deref() != Some(cat.as_str()),
-            _ => t.category.is_none(),
+            // Automatic choices follow the current mappings; manual and AI
+            // choices are left alone.
+            _ => match t.source {
+                None => t.category.is_none(),
+                Some(Source::Bank) | Some(Source::Rule) => {
+                    t.category.as_deref() != Some(cat.as_str())
+                }
+                _ => false,
+            },
         };
         if !apply {
             continue;
@@ -651,6 +672,23 @@ mod tests {
         assert_eq!(
             match_builtin(&tx("CARTE 01/01/24 PEAGE APRR", -900)),
             Some("transport")
+        );
+    }
+
+    #[test]
+    fn bank_category_wins_over_keywords() {
+        let mut t = tx("CARTE 28/11/26 INTERMARCHE AGENT", -4084);
+        t.bank_category = Some("Carburant".into());
+        t.bank_category_parent = Some("Auto & Moto".into());
+        assert_eq!(
+            propose(&[], &t),
+            Some(("transport".to_string(), Source::Bank))
+        );
+        t.bank_category = None;
+        t.bank_category_parent = None;
+        assert_eq!(
+            propose(&[], &t),
+            Some(("courses".to_string(), Source::Rule))
         );
     }
 

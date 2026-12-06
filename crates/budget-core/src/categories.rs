@@ -51,6 +51,11 @@ pub const CATEGORIES: &[Category] = &[
     cat!("telecom", "Téléphone & internet", Needs),
     cat!("enfants", "Enfants (garde, école, activités)", Needs),
     cat!("impots", "Impôts & taxes", Needs),
+    cat!(
+        "emploi_domicile",
+        "Emploi à domicile (CESU, Pajemploi, ménage, garde)",
+        Needs
+    ),
     cat!("banque", "Frais bancaires", Needs),
     cat!("restaurants", "Restaurants, cafés, livraison", Wants),
     cat!("loisirs", "Loisirs & culture", Wants),
