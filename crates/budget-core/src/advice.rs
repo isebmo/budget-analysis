@@ -121,6 +121,37 @@ pub fn recommendations(o: &Overview, h: Option<&Household>) -> Vec<Advice> {
             }
         }
 
+        // Debt ratio: mortgage/rent is counted in "logement" only when the household
+        // is repaying a mortgage; car and consumer loans always count.
+        let loans = cat_monthly(o, "credit_auto") + cat_monthly(o, "credit_conso");
+        if loans > 0 {
+            let mortgage = if h.and_then(|h| h.housing.as_deref()) == Some("accedant") {
+                housing
+            } else {
+                0
+            };
+            let ratio = (loans + mortgage) as f64 * 100.0 / income as f64;
+            let level = if ratio > 35.0 {
+                Level::Alert
+            } else {
+                Level::Tip
+            };
+            out.push(adv(
+                level,
+                "Taux d'endettement",
+                format!(
+                    "Crédits : {} / mois{}, soit {:.0} % des revenus (repère : 35 %).",
+                    fmt_eur(loans + mortgage),
+                    if mortgage > 0 {
+                        format!(" dont {} de crédit immobilier", fmt_eur(mortgage))
+                    } else {
+                        String::new()
+                    },
+                    ratio
+                ),
+            ));
+        }
+
         let resto = cat_monthly(o, "restaurants");
         if resto * 100 > income * 8 {
             out.push(adv(

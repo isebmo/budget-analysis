@@ -44,6 +44,8 @@ pub const CATEGORIES: &[Category] = &[
         "Transport (carburant, transports, péages)",
         Needs
     ),
+    cat!("credit_auto", "Crédit auto / moto (prêt, LOA, LLD)", Needs),
+    cat!("credit_conso", "Crédits à la consommation", Needs),
     cat!("sante", "Santé", Needs),
     cat!("assurances", "Assurances", Needs),
     cat!("telecom", "Téléphone & internet", Needs),
