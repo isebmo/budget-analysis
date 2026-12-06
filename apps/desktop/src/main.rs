@@ -220,16 +220,35 @@ fn rules(app: State<App>) -> R<Value> {
 }
 
 #[tauri::command]
-fn add_rule(app: State<App>, pattern: String, category: String, sign: i8) -> R<usize> {
+fn add_rule(
+    app: State<App>,
+    pattern: String,
+    category: String,
+    sign: i8,
+    amount: Option<i64>,
+) -> R<usize> {
     if !categories::is_valid(&category) {
         return Err(format!("catégorie inconnue {category}"));
     }
-    classify::add_rule_and_apply(&mut lock(&app), &pattern, &category, sign).map_err(err)
+    classify::add_rule_and_apply(
+        &mut lock(&app),
+        &pattern,
+        &category,
+        sign,
+        amount.unwrap_or(0),
+    )
+    .map_err(err)
 }
 
 #[tauri::command]
-fn delete_rule(app: State<App>, pattern: String, sign: i8) -> R<()> {
-    lock(&app).delete_rule(&pattern, sign).map_err(err)
+fn delete_rule(
+    app: State<App>,
+    pattern: String,
+    sign: i8,
+    amount: Option<i64>,
+    revert: bool,
+) -> R<usize> {
+    classify::delete_rule(&mut lock(&app), &pattern, sign, amount.unwrap_or(0), revert).map_err(err)
 }
 
 // ---- import ------------------------------------------------------------------

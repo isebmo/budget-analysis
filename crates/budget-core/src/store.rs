@@ -19,6 +19,8 @@ pub struct Rule {
     pub category: String,
     /// Restrict to expenses (`-1`), income (`1`) or both (`0`).
     pub sign: i8,
+    /// Exact amount in cents the transaction must have; 0 = any amount.
+    pub amount: Money,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -53,6 +55,8 @@ pub fn data_dir() -> PathBuf {
     base.join("budget-analysis")
 }
 
+const SCHEMA_VERSION: &str = "2";
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
@@ -76,8 +80,9 @@ CREATE TABLE IF NOT EXISTS rules (
     pattern TEXT NOT NULL,
     category TEXT NOT NULL,
     sign INTEGER NOT NULL DEFAULT 0,
+    amount INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(pattern, sign)
+    UNIQUE(pattern, sign, amount)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -120,7 +125,27 @@ impl Store {
         let conn =
             Connection::open(path).with_context(|| format!("ouverture de {}", path.display()))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        conn.execute_batch(SCHEMA)?;
+        // The database is only a cache of the event logs: on a schema change,
+        // drop it and let `Book::refresh` rebuild it.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+        let version: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if version.as_deref() != Some(SCHEMA_VERSION) {
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS transactions; DROP TABLE IF EXISTS rules;
+                 DROP TABLE IF EXISTS settings; DELETE FROM meta;",
+            )?;
+            conn.execute_batch(SCHEMA)?;
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema', ?1)",
+                [SCHEMA_VERSION],
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -224,7 +249,9 @@ impl Store {
 
     pub fn rules(&self) -> Result<Vec<Rule>> {
         let mut st = self.conn.prepare(
-            "SELECT id, pattern, category, sign FROM rules ORDER BY length(pattern) DESC",
+            // Most specific first: rules with an amount, then the longest pattern.
+            "SELECT id, pattern, category, sign, amount FROM rules
+             ORDER BY amount = 0, length(pattern) DESC",
         )?;
         let rows = st.query_map([], |r| {
             Ok(Rule {
@@ -232,24 +259,25 @@ impl Store {
                 pattern: r.get(1)?,
                 category: r.get(2)?,
                 sign: r.get(3)?,
+                amount: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn add_rule(&self, pattern: &str, category: &str, sign: i8) -> Result<()> {
+    pub fn add_rule(&self, pattern: &str, category: &str, sign: i8, amount: Money) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO rules (pattern, category, sign) VALUES (?1, ?2, ?3)
-             ON CONFLICT(pattern, sign) DO UPDATE SET category = excluded.category",
-            params![crate::normalize::fold(pattern), category, sign],
+            "INSERT INTO rules (pattern, category, sign, amount) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(pattern, sign, amount) DO UPDATE SET category = excluded.category",
+            params![crate::normalize::fold(pattern), category, sign, amount],
         )?;
         Ok(())
     }
 
-    pub fn delete_rule(&self, pattern: &str, sign: i8) -> Result<bool> {
+    pub fn delete_rule(&self, pattern: &str, sign: i8, amount: Money) -> Result<bool> {
         Ok(self.conn.execute(
-            "DELETE FROM rules WHERE pattern = ?1 AND sign = ?2",
-            params![pattern, sign],
+            "DELETE FROM rules WHERE pattern = ?1 AND sign = ?2 AND amount = ?3",
+            params![pattern, sign, amount],
         )? > 0)
     }
 

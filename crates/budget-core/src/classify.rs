@@ -341,9 +341,11 @@ fn haystack(t: &Transaction) -> String {
 pub fn match_user_rule<'a>(rules: &'a [Rule], t: &Transaction) -> Option<&'a Rule> {
     let h = haystack(t);
     // Rules are sorted longest pattern first: the most specific wins.
-    rules
-        .iter()
-        .find(|r| sign_ok(r.sign, t.amount) && h.contains(&r.pattern))
+    rules.iter().find(|r| {
+        sign_ok(r.sign, t.amount)
+            && (r.amount == 0 || r.amount == t.amount)
+            && h.contains(&r.pattern)
+    })
 }
 
 /// `pattern` occurs in `h` at the start of a word.
@@ -432,19 +434,26 @@ pub fn auto_classify(book: &mut Book) -> Result<AutoReport> {
 
 /// Add a user rule and apply it to every matching transaction, including ones
 /// categorised by hand before (adding a rule is an explicit decision).
+/// `amount`: exact amount in cents (0 = any amount).
 pub fn add_rule_and_apply(
     book: &mut Book,
     pattern: &str,
     category: &str,
     sign: i8,
+    amount: Money,
 ) -> Result<usize> {
-    book.add_rule(pattern, category, sign)?;
-    let pat = fold(pattern);
+    let sign = if amount != 0 {
+        amount.signum() as i8
+    } else {
+        sign
+    };
+    book.add_rule(pattern, category, sign, amount)?;
     let rule = Rule {
         id: 0,
-        pattern: pat,
+        pattern: fold(pattern),
         category: category.to_string(),
         sign,
+        amount,
     };
     let ids: Vec<String> = book
         .store()
@@ -457,6 +466,42 @@ pub fn add_rule_and_apply(
         .map(|t| t.id)
         .collect();
     book.categorize(ids, Some(category.to_string()), Some(Source::User))
+}
+
+/// Delete a rule. With `revert`, the transactions it put in its category are
+/// unclassified, then the automatic pipeline (bank category, keywords, other
+/// rules) runs again on them. Returns how many were unclassified.
+pub fn delete_rule(
+    book: &mut Book,
+    pattern: &str,
+    sign: i8,
+    amount: Money,
+    revert: bool,
+) -> Result<usize> {
+    let pat = fold(pattern);
+    let rule = book
+        .store()
+        .rules()?
+        .into_iter()
+        .find(|r| r.pattern == pat && r.sign == sign && r.amount == amount);
+    book.delete_rule(&pat, sign, amount)?;
+    let Some(rule) = rule.filter(|_| revert) else {
+        return Ok(0);
+    };
+    let ids: Vec<String> = book
+        .store()
+        .all()?
+        .into_iter()
+        .filter(|t| {
+            t.source == Some(Source::User)
+                && t.category.as_deref() == Some(rule.category.as_str())
+                && match_user_rule(std::slice::from_ref(&rule), t).is_some()
+        })
+        .map(|t| t.id)
+        .collect();
+    let n = book.categorize(ids, None, None)?;
+    auto_classify(book)?;
+    Ok(n)
 }
 
 /// Transactions sharing a merchant key.
@@ -522,7 +567,7 @@ pub fn classify_group(
     remember: bool,
 ) -> Result<usize> {
     if remember && !group.merchant.is_empty() {
-        book.add_rule(&group.merchant, category, group.sign)?;
+        book.add_rule(&group.merchant, category, group.sign, 0)?;
     }
     book.categorize(
         group.ids.clone(),
@@ -580,6 +625,34 @@ mod tests {
             match_builtin(&tx("CARTE 01/01/24 PEAGE APRR", -900)),
             Some("transport")
         );
+    }
+
+    #[test]
+    fn rule_with_amount() {
+        let rules = vec![
+            Rule {
+                id: 1,
+                pattern: "DUPONT JEAN".into(),
+                category: "logement".into(),
+                sign: -1,
+                amount: -147906,
+            },
+            Rule {
+                id: 2,
+                pattern: "DUPONT JEAN".into(),
+                category: "virements_internes".into(),
+                sign: -1,
+                amount: 0,
+            },
+        ];
+        let t = tx("VIR SEPA DUPONT JEAN", -147906);
+        assert_eq!(match_user_rule(&rules, &t).unwrap().category, "logement");
+        let t = tx("VIR SEPA DUPONT JEAN", -98900);
+        assert_eq!(
+            match_user_rule(&rules, &t).unwrap().category,
+            "virements_internes"
+        );
+        assert!(match_user_rule(&rules[..1], &t).is_none());
     }
 
     #[test]

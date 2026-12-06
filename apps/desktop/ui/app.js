@@ -60,6 +60,25 @@ function bindPeriod() {
 }
 const monthsArg = () => (state.months ? state.months : null);
 
+// ---------- popover menu ----------
+function menu(anchor, title, items) {
+  document.querySelector(".menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "menu";
+  m.innerHTML = `<div class="menu-title">${esc(title)}</div>` +
+    items.map(([label, hint], i) => `<button data-i="${i}"><b>${esc(label)}</b><span>${esc(hint)}</span></button>`).join("");
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(), mr = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - mr.width, innerWidth - mr.width - 8)) + "px";
+  m.style.top = (r.bottom + mr.height + 6 > innerHeight ? r.top - mr.height - 6 : r.bottom + 6) + "px";
+  const close = () => { m.remove(); document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", esc_); };
+  const outside = (e) => { if (!m.contains(e.target)) close(); };
+  const esc_ = (e) => { if (e.key === "Escape") close(); };
+  setTimeout(() => { document.addEventListener("mousedown", outside, true); document.addEventListener("keydown", esc_); });
+  $$("button", m).forEach((b) => b.addEventListener("click", () => { close(); items[+b.dataset.i][2](); }));
+  $("button", m).focus();
+}
+
 // ---------- tooltip ----------
 const tip = $("#tooltip");
 function showTip(html, ev) {
@@ -236,7 +255,7 @@ views.transactions = async () => {
       <div class="table-wrap"><table>
         <thead><tr><th>Date</th><th>Libellé</th><th>Compte</th><th class="num">Montant</th><th>Catégorie</th><th></th></tr></thead>
         <tbody>${txs.map((t) => `
-          <tr data-id="${t.id}" data-merchant="${esc(t.merchant)}" data-sign="${t.amount < 0 ? -1 : 1}">
+          <tr data-id="${t.id}" data-merchant="${esc(t.merchant)}" data-sign="${t.amount < 0 ? -1 : 1}" data-amount="${t.amount}">
             <td class="date">${t.date}</td>
             <td><div class="lbl selectable" title="${esc(t.label)}">${esc(t.label)}</div><div class="merchant">${esc(t.merchant)}${t.bank_category ? ` · banque : ${esc(t.bank_category)}` : ""}</div></td>
             <td class="faint">${esc(t.account || "")}</td>
@@ -259,11 +278,18 @@ views.transactions = async () => {
       toast(sel.value ? `Classée en « ${shortLabel(sel.value)} »` : "Classement retiré");
       refreshBadge();
     });
-    $(".always", tr).addEventListener("click", async () => {
+    $(".always", tr).addEventListener("click", (ev) => {
       if (!sel.value) return toast("Choisissez d'abord une catégorie.", true);
-      const n = await call("add_rule", { pattern: tr.dataset.merchant, category: sel.value, sign: +tr.dataset.sign });
-      toast(`Règle « ${tr.dataset.merchant} » → ${shortLabel(sel.value)} : ${n} opération(s) reclassée(s)`);
-      render(true);
+      const amount = +tr.dataset.amount, cat = sel.value, m = tr.dataset.merchant;
+      const addRule = async (withAmount) => {
+        const n = await call("add_rule", { pattern: m, category: cat, sign: +tr.dataset.sign, amount: withAmount ? amount : null });
+        toast(`Règle « ${m}${withAmount ? ` · ${eur(amount)}` : ""} » → ${shortLabel(cat)} : ${n} opération(s) reclassée(s)`);
+        render(true);
+      };
+      menu(ev.currentTarget, `Toujours classer en « ${shortLabel(cat)} »…`, [
+        [`${m} de ${eur(amount)} uniquement`, "Même libellé et même montant", () => addRule(true)],
+        [`Tout ${m}`, "Même libellé, quel que soit le montant", () => addRule(false)],
+      ]);
     });
   });
   if (state.focusSearch) { const f = $("#f-search"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); state.focusSearch = false; }
@@ -432,8 +458,8 @@ views.settings = async () => {
         <p class="faint">Ce qui est envoyé : nom du marchand, montants moyens, nombre d'opérations ; pour l'analyse, uniquement des totaux et le profil du foyer. Jamais de numéro de compte ni de libellé complet. Les clés API restent sur cet ordinateur.</p>
       </div>
       <div class="card"><h2>Règles de classement <span class="sub">${rules.length} règle(s) apprises</span></h2>
-        ${rules.length ? `<table><thead><tr><th>Le libellé contient</th><th>Catégorie</th><th>S'applique aux</th><th></th></tr></thead><tbody>
-          ${rules.map((r) => `<tr><td>${esc(r.pattern)}</td><td>${esc(shortLabel(r.category))}</td><td class="faint">${{ "-1": "dépenses", "1": "revenus", "0": "tout" }[r.sign]}</td><td class="num"><button class="btn small ghost del" data-p="${esc(r.pattern)}" data-s="${r.sign}">Supprimer</button></td></tr>`).join("")}
+        ${rules.length ? `<table><thead><tr><th>Le libellé contient</th><th>Montant</th><th>Catégorie</th><th>S'applique aux</th><th></th></tr></thead><tbody>
+          ${rules.map((r) => `<tr><td>${esc(r.pattern)}</td><td class="${r.amount ? "" : "faint"}">${r.amount ? eur(r.amount) : "tous"}</td><td>${esc(shortLabel(r.category))}</td><td class="faint">${{ "-1": "dépenses", "1": "revenus", "0": "tout" }[r.sign]}</td><td class="num"><button class="btn small ghost del" data-p="${esc(r.pattern)}" data-s="${r.sign}" data-a="${r.amount}">Supprimer…</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Les règles se créent quand vous classez un marchand dans « À classer » ou avec « Toujours » dans Opérations.</p>`}
       </div>
     </div>`;
@@ -450,10 +476,17 @@ views.settings = async () => {
     await call("llm_use", { provider, model: $("#llm-model").value.trim() || null });
     toast("Préférences IA enregistrées");
   });
-  $$(".del").forEach((b) => b.addEventListener("click", async () => {
-    await call("delete_rule", { pattern: b.dataset.p, sign: +b.dataset.s });
-    toast("Règle supprimée (les opérations déjà classées le restent)");
-    render(true);
+  $$(".del").forEach((b) => b.addEventListener("click", (ev) => {
+    const del = async (revert) => {
+      const n = await call("delete_rule", { pattern: b.dataset.p, sign: +b.dataset.s, amount: +b.dataset.a || null, revert });
+      toast(revert ? `Règle supprimée · ${n} opération(s) déclassée(s) puis reclassée(s) automatiquement` : "Règle supprimée (les opérations déjà classées le restent)");
+      refreshBadge();
+      render(true);
+    };
+    menu(ev.currentTarget, "Supprimer la règle", [
+      ["Supprimer et annuler son classement", "Les opérations qu'elle a classées repassent en automatique ou « À classer »", () => del(true)],
+      ["Supprimer seulement", "Les opérations déjà classées le restent", () => del(false)],
+    ]);
   }));
 };
 

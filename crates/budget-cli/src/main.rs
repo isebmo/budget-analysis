@@ -143,11 +143,19 @@ enum RulesCmd {
         /// Ne s'applique qu'aux dépenses (-1), revenus (1) ou les deux (0)
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         sign: i8,
+        /// Seulement les opérations de ce montant exact (ex. -1479,06)
+        #[arg(long, allow_hyphen_values = true)]
+        amount: Option<String>,
     },
     Rm {
         pattern: String,
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         sign: i8,
+        #[arg(long, allow_hyphen_values = true)]
+        amount: Option<String>,
+        /// Déclasser les opérations que la règle avait classées (puis reclasser automatiquement)
+        #[arg(long)]
+        revert: bool,
     },
 }
 
@@ -297,17 +305,21 @@ fn run(cli: Cli) -> Result<()> {
             RulesCmd::List => {
                 for r in book.store().rules()? {
                     let s = match r.sign { -1 => "dépenses", 1 => "revenus", _ => "tout" };
-                    println!("{:<30} → {:<18} ({s})", r.pattern, r.category);
+                    let amt = if r.amount != 0 { format!(", montant {}", fmt_eur(r.amount)) } else { String::new() };
+                    println!("{:<30} → {:<18} ({s}{amt})", r.pattern, r.category);
                 }
             }
-            RulesCmd::Add { pattern, category, sign } => {
+            RulesCmd::Add { pattern, category, sign, amount } => {
                 check_category(&category)?;
-                let n = classify::add_rule_and_apply(&mut book, &pattern, &category, sign)?;
+                let amount = parse_amount_arg(amount.as_deref())?;
+                let n = classify::add_rule_and_apply(&mut book, &pattern, &category, sign, amount)?;
                 println!("Règle ajoutée, {n} opération(s) reclassée(s).");
             }
-            RulesCmd::Rm { pattern, sign } => {
-                book.delete_rule(&pattern, sign)?;
-                println!("Règle supprimée.");
+            RulesCmd::Rm { pattern, sign, amount, revert } => {
+                let amount = parse_amount_arg(amount.as_deref())?;
+                let sign = if amount != 0 { amount.signum() as i8 } else { sign };
+                let n = classify::delete_rule(&mut book, &pattern, sign, amount, revert)?;
+                println!("Règle supprimée{}.", if revert { format!(", {n} opération(s) déclassée(s) puis reclassées automatiquement") } else { String::new() });
             }
         },
         Cmd::Categories => {
@@ -421,6 +433,13 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Mcp => unreachable!(),
     }
     Ok(())
+}
+
+fn parse_amount_arg(a: Option<&str>) -> Result<i64> {
+    match a {
+        None => Ok(0),
+        Some(s) => budget_core::import::parse_amount(s).context("montant illisible (ex. -1479,06)"),
+    }
 }
 
 fn check_category(c: &str) -> Result<()> {

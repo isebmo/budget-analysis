@@ -113,9 +113,15 @@ fn tools() -> Vec<Value> {
         tool("set_transaction_category", "Classer une opération précise.", json!({
             "id": { "type": "string" }, "category": { "type": "string" }
         }), &["id", "category"]),
-        tool("add_rule", "Règle : tout libellé contenant le motif va dans la catégorie (sign -1 dépenses, 1 revenus, 0 tout).", json!({
-            "pattern": { "type": "string" }, "category": { "type": "string" }, "sign": { "type": "integer", "default": 0 }
+        tool("add_rule", "Règle : tout libellé contenant le motif va dans la catégorie (sign -1 dépenses, 1 revenus, 0 tout). Avec amount_cents, seulement les opérations de ce montant exact (ex. -147906).", json!({
+            "pattern": { "type": "string" }, "category": { "type": "string" }, "sign": { "type": "integer", "default": 0 },
+            "amount_cents": { "type": "integer", "description": "Montant exact en centimes, signé (dépense négative)" }
         }), &["pattern", "category"]),
+        tool("delete_rule", "Supprimer une règle (revert: déclasser les opérations qu'elle avait classées, puis reclasser automatiquement).", json!({
+            "pattern": { "type": "string" }, "sign": { "type": "integer", "default": 0 },
+            "amount_cents": { "type": "integer" }, "revert": { "type": "boolean", "default": false }
+        }), &["pattern"]),
+        tool("list_rules", "Règles de classement apprises.", json!({}), &[]),
         tool("auto_classify", "Relancer le classement automatique.", json!({}), &[]),
         tool("import_boursorama", "Importer un export CSV Boursorama (chemin absolu).", json!({ "path": { "type": "string" } }), &["path"]),
         tool("get_household", "Profil du foyer (adultes, âges des enfants, revenus, logement, objectifs).", json!({}), &[]),
@@ -239,9 +245,33 @@ fn call(book: &mut Book, name: &str, args: &Value) -> Result<Value> {
             let category = str_arg(args, "category")?;
             check_category(category)?;
             let sign = args["sign"].as_i64().unwrap_or(0).clamp(-1, 1) as i8;
-            let n = classify::add_rule_and_apply(book, str_arg(args, "pattern")?, category, sign)?;
+            let amount = args["amount_cents"].as_i64().unwrap_or(0);
+            let n = classify::add_rule_and_apply(
+                book,
+                str_arg(args, "pattern")?,
+                category,
+                sign,
+                amount,
+            )?;
             json!({ "reclassified": n })
         }
+        "delete_rule" => {
+            let amount = args["amount_cents"].as_i64().unwrap_or(0);
+            let sign = if amount != 0 {
+                amount.signum() as i8
+            } else {
+                args["sign"].as_i64().unwrap_or(0).clamp(-1, 1) as i8
+            };
+            let n = classify::delete_rule(
+                book,
+                str_arg(args, "pattern")?,
+                sign,
+                amount,
+                args["revert"].as_bool().unwrap_or(false),
+            )?;
+            json!({ "unclassified": n })
+        }
+        "list_rules" => serde_json::to_value(book.store().rules()?)?,
         "auto_classify" => serde_json::to_value(classify::auto_classify(book)?)?,
         "import_boursorama" => {
             let r = boursorama::parse_file(std::path::Path::new(str_arg(args, "path")?))?;

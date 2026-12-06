@@ -36,10 +36,15 @@ pub enum Event {
         pattern: String,
         category: String,
         sign: i8,
+        /// Exact amount in cents, 0 = any (absent in logs written by v0.1).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        amount: i64,
     },
     RuleDelete {
         pattern: String,
         sign: i8,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        amount: i64,
     },
     Note {
         id: String,
@@ -49,6 +54,10 @@ pub enum Event {
         key: String,
         value: serde_json::Value,
     },
+}
+
+fn is_zero(v: &i64) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -238,9 +247,14 @@ impl Book {
                 pattern,
                 category,
                 sign,
-            } => self.store.add_rule(pattern, category, *sign)?,
-            Event::RuleDelete { pattern, sign } => {
-                self.store.delete_rule(pattern, *sign)?;
+                amount,
+            } => self.store.add_rule(pattern, category, *sign, *amount)?,
+            Event::RuleDelete {
+                pattern,
+                sign,
+                amount,
+            } => {
+                self.store.delete_rule(pattern, *sign, *amount)?;
             }
             Event::Note { id, note } => {
                 self.store.set_note(id, note.as_deref())?;
@@ -306,18 +320,21 @@ impl Book {
         Ok(n)
     }
 
-    pub fn add_rule(&mut self, pattern: &str, category: &str, sign: i8) -> Result<()> {
+    /// `amount`: exact amount in cents the transaction must have, 0 = any.
+    pub fn add_rule(&mut self, pattern: &str, category: &str, sign: i8, amount: i64) -> Result<()> {
         self.record(Event::RuleAdd {
             pattern: crate::normalize::fold(pattern),
             category: category.to_string(),
             sign,
+            amount,
         })
     }
 
-    pub fn delete_rule(&mut self, pattern: &str, sign: i8) -> Result<()> {
+    pub fn delete_rule(&mut self, pattern: &str, sign: i8, amount: i64) -> Result<()> {
         self.record(Event::RuleDelete {
             pattern: crate::normalize::fold(pattern),
             sign,
+            amount,
         })
     }
 
@@ -429,7 +446,7 @@ mod tests {
         let id = b.store().all().unwrap()[0].id.clone();
         b.categorize(vec![id.clone()], Some("loisirs".into()), Some(Source::User))
             .unwrap();
-        b.add_rule("NETFLIX", "abonnements", -1).unwrap();
+        b.add_rule("NETFLIX", "abonnements", -1, 0).unwrap();
 
         // A sees B's changes after refresh.
         assert!(a.refresh().unwrap());

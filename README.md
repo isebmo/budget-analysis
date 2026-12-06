@@ -81,7 +81,7 @@ Un relevé fictif est fourni pour essayer : `budget import examples/boursorama-e
 | `assist [--ai] [--all]` | Classement assisté, marchands récurrents d'abord |
 | `list [--unclassified] [-s texte] [--category c] [--from/--to]` | Lister les opérations |
 | `set <id> <catégorie>` | Classer une opération à la main |
-| `rules [list\|add\|rm]` | Règles apprises (`rules add "BOULANGERIE DUPONT" courses --sign -1`) |
+| `rules [list\|add\|rm]` | Règles apprises (`rules add "BOULANGERIE DUPONT" courses --sign -1`, `--amount=-1479,06` pour un montant exact, `rm … --revert` pour annuler son classement) |
 | `categories` | Catégories et leur type (essentiel / confort / épargne / revenu / interne) |
 | `stats [-m N] [--json]` | Statistiques |
 | `advise [-m N] [--ai]` | Recommandations |
