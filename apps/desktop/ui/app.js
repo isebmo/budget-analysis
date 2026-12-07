@@ -590,6 +590,100 @@ async function pickAndImport() {
   importPaths(Array.isArray(sel) ? sel : [sel]);
 }
 
+// ---------- chat ----------
+const STEP_LABELS = {
+  budget_summary: "lecture du budget", spending_by_month: "calcul par mois", recommendations: "recommandations",
+  list_transactions: "recherche d'opérations", list_categories: "catégories", add_category: "création de catégorie",
+  unclassified_merchants: "opérations à classer", classify_merchant: "classement", set_transaction_category: "classement",
+  add_rule: "nouvelle règle", delete_rule: "suppression de règle", list_rules: "règles", auto_classify: "classement automatique",
+  import_boursorama: "import", get_household: "profil du foyer", set_household: "mise à jour du foyer",
+  write_report: "rapport", show: "affichage",
+};
+const SUGGESTIONS = [
+  "Où part mon argent ?",
+  "Combien je dépense en restaurants par mois ?",
+  "Classe les dépenses récurrentes qui restent",
+  "Comment épargner 200 € de plus par mois ?",
+];
+const chat = { messages: [], pending: false };
+function chatOpen(open = true) {
+  const wasOpen = !$("#chat-panel").hidden;
+  $("#chat-panel").hidden = !open;
+  if (open) { renderChat(); if (!wasOpen) updateChatProvider(); }
+}
+function renderChat() {
+  const box = $("#chat-msgs");
+  if (!chat.messages.length && !chat.pending) {
+    box.innerHTML = `<div class="faint">Posez une question sur vos dépenses, ou demandez une action : classer, créer une règle ou une catégorie, mettre à jour le foyer… L'assistant utilise le fournisseur IA choisi dans les réglages et ne voit que ce que ses outils lui renvoient.</div>
+      <div class="chat-sugg">${SUGGESTIONS.map((q) => `<button type="button">${esc(q)}</button>`).join("")}</div>`;
+    $$(".chat-sugg button", box).forEach((b) => b.addEventListener("click", () => sendChat(b.textContent)));
+    return;
+  }
+  box.innerHTML = chat.messages.map((m) => {
+    if (m.role === "user") return `<div class="msg user">${esc(m.content)}</div>`;
+    const steps = m.steps?.length
+      ? `<div class="steps">${m.steps.map((s) => `<span class="${s.ok ? "" : "ko"}">${s.ok ? "✓" : "✕"} ${esc(STEP_LABELS[s.tool] || s.tool)}</span>`).join("")}</div>` : "";
+    return `<div class="msg bot ${m.error ? "err" : ""}">${steps}${m.error ? esc(m.content) : markdown(m.content)}</div>`;
+  }).join("") + (chat.pending ? `<div class="msg bot pending">Réflexion</div>` : "");
+  box.scrollTop = box.scrollHeight;
+}
+async function sendChat(text) {
+  text = text.trim();
+  if (!text || chat.pending) return;
+  chat.messages.push({ role: "user", content: text });
+  chat.pending = true;
+  $("#chat-input").value = "";
+  autosize();
+  $("#chat-send").disabled = true;
+  chatOpen();
+  try {
+    const history = chat.messages.filter((m) => !m.error).map(({ role, content }) => ({ role, content }));
+    const r = await invoke("chat", { messages: history });
+    chat.messages.push({ role: "assistant", content: r.reply || "(pas de réponse)", steps: r.steps });
+    if (r.changed) { await loadCategories(); refreshBadge(); }
+    if (r.show?.view && views[r.show.view]) {
+      if (r.show.view === "transactions")
+        state.txQuery = { search: r.show.search || "", category: r.show.category || "", unclassified: !!r.show.unclassified, month: r.show.month || "" };
+      go(r.show.view);
+    } else if (r.changed) render(true);
+  } catch (e) {
+    chat.messages.push({ role: "assistant", content: String(e), error: true });
+  } finally {
+    chat.pending = false;
+    $("#chat-send").disabled = false;
+    renderChat();
+    $("#chat-input").focus();
+  }
+}
+function autosize() {
+  const t = $("#chat-input");
+  t.style.height = "auto";
+  t.style.height = Math.min(t.scrollHeight, 140) + "px";
+}
+function initChat() {
+  const input = $("#chat-input");
+  $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(input.value); });
+  input.addEventListener("input", autosize);
+  input.addEventListener("focus", () => chatOpen());
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(input.value); }
+    if (e.key === "Escape") { chatOpen(false); input.blur(); }
+  });
+  $("#chat-close").addEventListener("click", () => chatOpen(false));
+  $("#chat-clear").addEventListener("click", () => { if (!chat.pending) { chat.messages = []; renderChat(); input.focus(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey && e.key === "k") { e.preventDefault(); input.focus(); }
+    if (e.key === "Escape" && !$("#chat-panel").hidden && !document.querySelector(".menu")) chatOpen(false);
+  });
+  // Close when clicking in the page, outside the chat.
+  $("#view").addEventListener("mousedown", () => { if (!chat.pending) chatOpen(false); });
+}
+async function updateChatProvider() {
+  const l = await invoke("llm_status").catch(() => null);
+  const name = l?.selected || l?.available?.[0];
+  $("#chat-provider").textContent = name ? `· ${name}${l.selected ? "" : " (auto)"}` : "· aucun fournisseur IA : voir Réglages";
+}
+
 // ---------- shell ----------
 const TITLES = { dashboard: "Tableau de bord", transactions: "Opérations", classify: "À classer", analysis: "Analyse & conseils", household: "Foyer", settings: "Réglages" };
 function updateBadge(n) { const b = $("#badge-classify"); b.hidden = !n; b.textContent = n; }
@@ -633,6 +727,7 @@ async function init() {
     const changed = await invoke("sync").catch(() => false);
     if (changed) { await loadCategories(); toast("Mis à jour depuis un autre appareil"); render(true); refreshBadge(); updateSync(); }
   }, 15000);
+  initChat();
   updateSync();
   render();
 }

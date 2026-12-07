@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 
 struct App {
     book: Mutex<Book>,
@@ -43,6 +43,32 @@ fn provider_for(book: &Book) -> anyhow::Result<Provider> {
         book.config.llm_provider.as_deref(),
         book.config.llm_model.clone(),
     )
+}
+
+// ---- chat --------------------------------------------------------------------
+
+#[tauri::command]
+async fn chat(
+    handle: tauri::AppHandle,
+    app: State<'_, App>,
+    messages: Vec<budget_core::chat::Message>,
+) -> R<budget_core::chat::Reply> {
+    let p = provider_for(&lock(&app)).map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        budget_core::chat::run(
+            |prompt| p.complete(prompt),
+            &messages,
+            |name, args| {
+                // Lock per tool call only: the app stays usable while the model thinks.
+                let app = handle.state::<App>();
+                let mut book = lock(&app);
+                budget_core::tools::call(&mut book, name, args)
+            },
+        )
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 // ---- overview ----------------------------------------------------------------
@@ -485,6 +511,7 @@ fn main() {
             ai_suggest,
             ai_report,
             write_report,
+            chat,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Budget Analysis");

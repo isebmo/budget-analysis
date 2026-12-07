@@ -11,3 +11,4 @@ Workspace Rust : `crates/budget-core` (lib) + `crates/budget-cli` (binaire `budg
 - Montants en centimes (`i64`), dépenses négatives.
 - Textes utilisateur en français.
 - Rien de personnel dans le dépôt (vrais relevés, clés API) : `examples/` ne contient que des données fictives.
+- Outils IA : définis une seule fois dans `budget-core/src/tools.rs`, servis par le MCP (`budget-cli/src/mcp.rs`) et par le chat (`chat.rs`, boucle JSON outil/réponse compatible avec tous les fournisseurs, y compris les CLI). Un nouvel outil y est disponible partout.

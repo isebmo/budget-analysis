@@ -34,6 +34,23 @@
       <div class="top-actions" id="top-actions"></div>
     </header>
     <section id="view" class="view"></section>
+    <div class="chat" id="chat">
+      <div class="chat-panel" id="chat-panel" hidden>
+        <div class="chat-head">
+          <b>Assistant</b><span class="faint" id="chat-provider"></span>
+          <span class="grow"></span>
+          <button class="btn small ghost" id="chat-clear">Nouvelle conversation</button>
+          <button class="btn small ghost" id="chat-close" title="Fermer (Échap)">✕</button>
+        </div>
+        <div class="chat-msgs" id="chat-msgs"></div>
+      </div>
+      <form class="chat-bar" id="chat-form">
+        <span class="chat-ico">✦</span>
+        <textarea id="chat-input" rows="1" placeholder="Demandez à l'assistant : « combien je dépense en restaurants par mois ? »"></textarea>
+        <kbd class="faint">⌘K</kbd>
+        <button class="btn primary small" type="submit" id="chat-send">Envoyer</button>
+      </form>
+    </div>
   </main>
 
   <div class="dropzone" id="dropzone" hidden>

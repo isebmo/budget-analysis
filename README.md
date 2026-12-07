@@ -16,6 +16,7 @@ Les données peuvent être partagées entre plusieurs ordinateurs via un simple 
 - **Classement automatique**, dans cet ordre : vos règles → catégorie fournie par la banque (issue du code commerçant de la carte) → ~200 mots-clés français (enseignes, opérateurs, impôts…).
 - **Classement assisté** (`budget assist`) : les marchands **récurrents** non classés d'abord, une question par marchand (pas par opération), la réponse devient une règle ; puis, si vous le voulez, le reste.
 - **IA optionnelle** : Gemini, OpenRouter, Claude Code CLI ou Codex CLI, détectés automatiquement. Suggestions de catégories et analyse rédigée.
+- **Assistant intégré** : une barre de chat en bas de l'app (⌘K) ou `budget chat "…"`. On lui pose des questions (« combien je dépense en restaurants par mois ? ») ou on lui demande d'agir (classer, créer une règle ou une catégorie, mettre à jour le foyer, ouvrir les opérations concernées).
 - **Serveur MCP** (`budget mcp`) : un agent (Claude Code, Codex, Claude Desktop…) peut lire les chiffres, classer, renseigner le foyer et écrire le rapport.
 - **Statistiques** : revenus / dépenses / épargne par mois, par catégorie, charges récurrentes (loyer, abonnements…), principaux marchands.
 - **Train de vie** : part essentiel / confort / épargne (lecture « 50/30/20 »), taux d'effort logement, dépense par unité de consommation (échelle OCDE/INSEE).
@@ -90,6 +91,7 @@ Un relevé fictif est fourni pour essayer : `budget import examples/boursorama-e
 | `household [show\|set …]` | Profil du foyer |
 | `vault [status\|use <dossier> [--migrate]\|sync]` | Dossier de données (local ou partagé) |
 | `llm [status\|use <fournisseur>]` | Fournisseur IA par défaut sur cette machine |
+| `chat "question"` | Question ou demande à l'assistant IA (il peut classer, créer des règles…) |
 | `mcp` | Serveur MCP sur stdio |
 
 ## Partager entre plusieurs ordinateurs
@@ -135,6 +137,10 @@ machine et ne sont jamais copiées dans le coffre.
 d'opérations, le montant moyen et la catégorie banque ; pour l'analyse, uniquement des chiffres agrégés et le
 profil du foyer. Jamais de numéro de compte ni de libellé brut. Sans IA, tout fonctionne.
 
+**Assistant (chat)** : il consulte vos données avec les mêmes outils que le serveur MCP, et le fournisseur choisi
+reçoit ce que ces outils renvoient. Pour une recherche d'opérations, cela inclut les libellés bruts (date, montant,
+libellé, catégorie), jamais les numéros de compte. Choisissez le fournisseur en conséquence.
+
 ## Brancher un agent (MCP)
 
 Claude Code :
@@ -171,7 +177,7 @@ apps/
 └── desktop       application Tauri 2 (Rust + HTML/JS sans framework) sur budget-core
 crates/
 ├── budget-core   bibliothèque : import, normalisation des libellés, règles, coffre (journaux + cache SQLite),
-│                 statistiques, recommandations, fournisseurs IA, rapport
+│                 statistiques, recommandations, fournisseurs IA, outils agent (MCP + chat), rapport
 └── budget-cli    binaire `budget` : CLI + serveur MCP
 ```
 

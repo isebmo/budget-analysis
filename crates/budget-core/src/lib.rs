@@ -6,10 +6,12 @@
 //! - [`stats`]: monthly figures, category breakdown, lifestyle ratios
 //! - [`advice`]: rule-based recommendations, personalised with the [`household`] profile
 //! - [`llm`]: optional AI providers (Gemini, OpenRouter, Claude Code CLI, Codex CLI)
+//! - [`tools`]: actions for AI agents (MCP server, in-app [`chat`])
 
 pub mod advice;
 pub mod book;
 pub mod categories;
+pub mod chat;
 pub mod classify;
 pub mod household;
 pub mod import;
@@ -19,6 +21,7 @@ pub mod normalize;
 pub mod report;
 pub mod stats;
 pub mod store;
+pub mod tools;
 
 pub use book::{Book, Event, LocalConfig};
 pub use model::{Money, Source, Transaction};

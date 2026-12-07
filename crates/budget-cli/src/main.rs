@@ -123,6 +123,14 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<LlmCmd>,
     },
+    /// Poser une question à l'assistant IA, qui peut aussi agir (classer, créer des règles…)
+    Chat {
+        /// La question ou la demande
+        #[arg(required = true)]
+        question: Vec<String>,
+        #[command(flatten)]
+        llm: LlmArgs,
+    },
     /// Serveur MCP (stdio) pour brancher un agent IA
     Mcp,
 }
@@ -392,6 +400,23 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 print_stats(&o);
             }
+        }
+        Cmd::Chat { question, llm } => {
+            let p = provider(&book, &llm)?;
+            eprintln!("Assistant : {}…", p.name);
+            let history = [budget_core::chat::Message {
+                role: "user".into(),
+                content: question.join(" "),
+            }];
+            let r = budget_core::chat::run(
+                |prompt| p.complete(prompt),
+                &history,
+                |name, args| {
+                    eprintln!("  → {name} {args}");
+                    budget_core::tools::call(&mut book, name, args)
+                },
+            )?;
+            println!("{}", r.reply);
         }
         Cmd::Advise { months, ai, llm } => {
             let o = overview(&book, months)?;
